@@ -277,8 +277,18 @@ static void BHTRestoreSpacesChromeTree(UIView *view, NSInteger depth) {
     }
 }
 
+// Every view that gets the saved marker is added to gBHTSavedSpacesChromeViews at save time, and the
+// table is only emptied after each member has been restored (marker cleared). So an empty table means
+// no live view carries the marker and every restore walk below would be a no-op.
+static BOOL BHTHasSavedSpacesChromeViews(void) {
+    return gBHTSavedSpacesChromeViews.allObjects.count > 0;
+}
+
 static void BHTRestoreSpacesChromeViewAndNearbyContainers(UIView *view) {
     if (!view) return;
+    // With "hide Spaces bar" off, this runs from layoutSubviews/didMoveToWindow of every hooked
+    // Spaces view. Skip the recursive subtree walk when nothing was ever collapsed.
+    if (!BHTHasSavedSpacesChromeViews()) return;
     BHTRestoreSpacesChromeTree(view, 0);
     UIView *current = view.superview;
     for (NSInteger depth = 0; current && depth < 3; depth++, current = current.superview) {
@@ -289,6 +299,9 @@ static void BHTRestoreSpacesChromeViewAndNearbyContainers(UIView *view) {
 static void BHTRestoreAllSavedSpacesChrome(void) {
     if ([BHTManager hideSpacesBar]) return;
     NSArray<UIView *> *savedViews = [gBHTSavedSpacesChromeViews allObjects];
+    // Called on every Home tap via BHTDismissColumnsMode; avoid walking every window's view tree
+    // when no view has been collapsed (see BHTHasSavedSpacesChromeViews).
+    if (!savedViews.count) return;
     for (UIView *view in savedViews) {
         BHTRestoreSpacesChromeView(view);
     }
