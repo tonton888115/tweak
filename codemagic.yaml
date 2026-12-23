@@ -32,7 +32,11 @@ workflows:
       - name: Fetch Theos
         script: |
           set -e
-          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          # Pinned to the same commit as .github/workflows/streamfix.yml: theos master 3913415c
+          # (2026-06-29) bumped Logos and breaks codegen for Tweak.x / StreamingTimeline.x.
+          git clone https://github.com/theos/theos.git "$THEOS"
+          git -C "$THEOS" checkout 9bc73406cf80b711ef4d02c15ff1dedc4478a275
+          git -C "$THEOS" submodule update --init --recursive
       - name: Fetch iOS SDK
         script: |
           set -e

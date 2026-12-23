@@ -17,6 +17,9 @@ on:
         default: "14.0"
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-14
@@ -45,25 +48,42 @@ jobs:
           path: theos
           submodules: recursive
 
+      # Inputs reach the shell only through env vars and must look like a version number, so a
+      # crafted value can't inject commands or sed expressions.
+      - name: Validate inputs
+        run: |
+          for v in "$SDK_VERSION" "$TARGET_VERSION"; do
+            if ! printf '%s' "$v" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
+              echo "invalid version input: $v" >&2
+              exit 1
+            fi
+          done
+        env:
+          SDK_VERSION: ${{ inputs.sdk_version }}
+          TARGET_VERSION: ${{ inputs.target_version }}
+
       - name: Download iOS SDK
         run: |
           git clone -n --depth=1 --filter=tree:0 https://github.com/theos/sdks/
           cd sdks
-          git sparse-checkout set --no-cone iPhoneOS${{ inputs.sdk_version }}.sdk
+          git sparse-checkout set --no-cone "iPhoneOS${SDK_VERSION}.sdk"
           git checkout
           mv ./*.sdk "${THEOS}/sdks"
         env:
           THEOS: ${{ github.workspace }}/theos
+          SDK_VERSION: ${{ inputs.sdk_version }}
 
       - name: Build dylib
         run: |
           cd main
-          sed -i '' "s/^TARGET.*$/TARGET := iphone:clang:${{ inputs.sdk_version }}:${{ inputs.target_version }}/" Makefile
+          sed -i '' "s/^TARGET.*$/TARGET := iphone:clang:${SDK_VERSION}:${TARGET_VERSION}/" Makefile
           make clean || true
           make
           make package
         env:
           THEOS: ${{ github.workspace }}/theos
+          SDK_VERSION: ${{ inputs.sdk_version }}
+          TARGET_VERSION: ${{ inputs.target_version }}
 
       - name: Rewrite install names to @rpath and re-sign
         run: |
