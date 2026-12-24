@@ -1146,9 +1146,14 @@ static void nfb_signalCrashHandler(int sig, siginfo_t *info, void *context) {
         close(fd);
     }
     // Hand the signal back: the previous handler if one was installed, else default + re-raise.
+    // Reinstall the previous action BEFORE calling it: if that handler returns, a synchronous fault
+    // (SIGSEGV/SIGBUS) re-executes and re-raises — with our handler still installed that would loop
+    // here forever, appending a crash block to the oplog on every pass. With the previous action
+    // back in place the re-raise goes straight to it (or to the default action).
     for (size_t i = 0; i < sizeof(kNFBCrashSignals) / sizeof(int); i++) {
         if (kNFBCrashSignals[i] != sig) continue;
         struct sigaction prev = gNFBPrevSigActions[i];
+        sigaction(sig, &prev, NULL);
         if ((prev.sa_flags & SA_SIGINFO) && prev.sa_sigaction) { prev.sa_sigaction(sig, info, context); return; }
         if (prev.sa_handler && prev.sa_handler != SIG_DFL && prev.sa_handler != SIG_IGN) { prev.sa_handler(sig); return; }
         break;
