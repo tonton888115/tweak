@@ -5281,8 +5281,11 @@ static void BHTPresentColumnsViewController(void) {
         return;
     }
 
-    UILabel *titleLabel = [self valueForKey:@"titleLabel"];
-    if (titleLabel) {
+    // KVC on a private ivar: throws NSUnknownKeyException if a Twitter update renames it
+    // (BHTIsColumnsTabView can still return YES via the page id), so guard like the helpers above.
+    UILabel *titleLabel = nil;
+    @try { titleLabel = [self valueForKey:@"titleLabel"]; } @catch (NSException *e) { titleLabel = nil; }
+    if ([titleLabel isKindOfClass:[UILabel class]]) {
         titleLabel.text = BHTColumnsTabTitle();
         titleLabel.hidden = NO;
     }
