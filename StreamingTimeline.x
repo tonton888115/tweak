@@ -1323,9 +1323,36 @@ static void nfb_startHangSamplerFromMainThread(void) {
 static void nfb_startHangSamplerFromMainThread(void) {}
 #endif
 
+// The crash handlers and the hang sampler append to nfb_oplog.txt even when recording is off,
+// and only "start recording" truncates it — so without a cap it grows across launches forever.
+// Once per launch (before any handler is installed), keep only the newest ~256 KB once the file
+// passes 1 MB, cut at a line boundary so the kept text stays valid UTF-8 for "Copy saved log".
+// Skipped while a recording holds the file open (an atomic replace would orphan that handle).
+static void nfb_trimPersistentLogIfLarge(void) {
+    static const unsigned long long kNFBLogMaxBytes = 1024 * 1024;
+    static const unsigned long long kNFBLogKeepBytes = 256 * 1024;
+    if (gNFBLogRecording || gNFBLogFile) return;
+    @try {
+        NSString *path = nfb_logFilePath();
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
+        if (!fh) return;
+        unsigned long long size = [fh seekToEndOfFile];
+        if (size <= kNFBLogMaxBytes) { [fh closeFile]; return; }
+        [fh seekToFileOffset:size - kNFBLogKeepBytes];
+        NSData *tail = [fh readDataToEndOfFile];
+        [fh closeFile];
+        NSRange nl = [tail rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, tail.length)];
+        if (nl.location == NSNotFound) return;
+        NSMutableData *kept = [[@"(older lines trimmed)\n" dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        [kept appendData:[tail subdataWithRange:NSMakeRange(NSMaxRange(nl), tail.length - NSMaxRange(nl))]];
+        [kept writeToFile:path atomically:YES];
+    } @catch (NSException *e) {}
+}
+
 static void nfb_installCrashLoggerOnce(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        nfb_trimPersistentLogIfLarge();
         gNFBPreviousExceptionHandler = NSGetUncaughtExceptionHandler();
         NSSetUncaughtExceptionHandler(&nfb_uncaughtExceptionHandler);
         // Signal-level capture (b67): precompute everything the handler needs — it must not
