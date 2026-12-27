@@ -2744,17 +2744,17 @@ static NSTimer *cookieRetryTimer = nil;
 }
 
 + (void)initializeCookiesWithRetry {
-    // Simplified initialization - just load hardcoded cookies
+    // Simplified initialization - load the user's own cookies (empty if not signed in)
     isInitializingCookies = YES;
 
-    NSDictionary *hardcodedCookies = [self fetchCookies];
-    [self cacheCookies:hardcodedCookies];
+    NSDictionary *userCookies = [self fetchCookies];
+    [self cacheCookies:userCookies];
 
     isInitializingCookies = NO;
 }
 
 + (void)retryFetchCookies {
-    // No need to retry with hardcoded cookies - just call initialize
+    // No retry timer needed - just call initialize
     [self initializeCookiesWithRetry];
 }
 
@@ -2835,28 +2835,24 @@ static NSTimer *cookieRetryTimer = nil;
         [self logDebugInfo:@"Using real user cookies"];
         return [realCookies copy];
     } else {
-        // Fall back to hardcoded cookies for reliability
-        [self logDebugInfo:@"Falling back to hardcoded alt cookies"];
-        return @{
-            @"ct0": @"91cc6876b96a35f91adeedc4ef149947c4d58907ca10fc2b17f64b17db0cccfb714ae61ede34cf34866166dcaf8e1c3a86085fa35c41aacc3e3927f7aa1f9b850b49139ad7633344059ff04af302d5d3",
-            @"auth_token": @"71fc90d6010d76ec4473b3e42c6802a8f1185316",
-            @"twid": @"u%3D1930115366878871552"
-        };
+        // 本人のログイン情報が無いときは、ほかのアカウントの情報を使わず、投稿元は表示しない
+        [self logDebugInfo:@"No user cookies; source labels unavailable"];
+        return @{};
     }
 }
 
 + (void)cacheCookies:(NSDictionary *)cookies {
-    // Simplified caching - just store in memory since we're using hardcoded values
+    // Simplified caching - just store in memory
     cookieCache = [cookies mutableCopy];
     lastCookieRefresh = [NSDate date];
 }
 
 + (NSDictionary *)loadCachedCookies {
-    // Always return hardcoded cookies
-    NSDictionary *hardcodedCookies = [self fetchCookies];
-    cookieCache = [hardcodedCookies mutableCopy];
+    // 本人のログイン情報を読み直す（無ければ空）
+    NSDictionary *userCookies = [self fetchCookies];
+    cookieCache = [userCookies mutableCopy];
     lastCookieRefresh = [NSDate date];
-    return hardcodedCookies;
+    return userCookies;
 }
 
 + (BOOL)shouldRefreshCookies {
@@ -2865,8 +2861,8 @@ static NSTimer *cookieRetryTimer = nil;
         return YES;
     }
 
-    // Check if we're using real cookies (not hardcoded)
-    BOOL usingRealCookies = ![cookieCache[@"ct0"] isEqualToString:@"91cc6876b96a35f91adeedc4ef149947c4d58907ca10fc2b17f64b17db0cccfb714ae61ede34cf34866166dcaf8e1c3a86085fa35c41aacc3e3927f7aa1f9b850b49139ad7633344059ff04af302d5d3"];
+    // Check if we have the user's own cookies
+    BOOL usingRealCookies = ([cookieCache[@"ct0"] length] > 0);
 
     if (usingRealCookies && lastCookieRefresh) {
         // Refresh real cookies every 4 hours
@@ -2874,7 +2870,7 @@ static NSTimer *cookieRetryTimer = nil;
         return timeSinceRefresh >= (4 * 60 * 60);
     }
 
-    // Never refresh hardcoded cookies
+    // Nothing cached to refresh
     return NO;
 }
 
@@ -2906,6 +2902,17 @@ static NSTimer *cookieRetryTimer = nil;
         NSInteger retryCount = [fetchRetries[tweetID] integerValue];
         if (retryCount >= MAX_CONSECUTIVE_FAILURES) {
             tweetSources[tweetID] = @"Source Unavailable";
+            return;
+        }
+
+        // 本人のログイン情報が無ければ、問い合わせない（ほかのアカウントの情報は使わない）。
+        // 表示側が入れた空の記録も消して戻るので、ログインした後に表示されたときに、もう一度問い合わせる
+        if ([cookieCache[@"ct0"] length] == 0) {
+            [self loadCachedCookies];
+        }
+        if ([cookieCache[@"ct0"] length] == 0) {
+            cookieCache = nil;
+            [tweetSources removeObjectForKey:tweetID];
             return;
         }
 
@@ -2944,7 +2951,7 @@ static NSTimer *cookieRetryTimer = nil;
 
         // Check if using real cookies
         BOOL usingRealCookies = cookiesToUse &&
-                               ![cookiesToUse[@"ct0"] isEqualToString:@"91cc6876b96a35f91adeedc4ef149947c4d58907ca10fc2b17f64b17db0cccfb714ae61ede34cf34866166dcaf8e1c3a86085fa35c41aacc3e3927f7aa1f9b850b49139ad7633344059ff04af302d5d3"];
+                               ([cookiesToUse[@"ct0"] length] > 0);
 
         // Build headers
         NSMutableArray *cookieStrings = [NSMutableArray array];
@@ -2985,17 +2992,9 @@ static NSTimer *cookieRetryTimer = nil;
 
                 NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
 
-                // Handle auth errors with fallback
-                if ((httpResponse.statusCode == 401 || httpResponse.statusCode == 403) && usingRealCookies && retryCount == 1) {
-                    // Try hardcoded cookies once
-                    NSDictionary *hardcodedCookies = @{
-                        @"ct0": @"91cc6876b96a35f91adeedc4ef149947c4d58907ca10fc2b17f64b17db0cccfb714ae61ede34cf34866166dcaf8e1c3a86085fa35c41aacc3e3927f7aa1f9b850b49139ad7633344059ff04af302d5d3",
-                        @"auth_token": @"71fc90d6010d76ec4473b3e42c6802a8f1185316",
-                        @"twid": @"u%3D1930115366878871552"
-                    };
-                                            [self cacheCookies:hardcodedCookies];
-                        [self fetchSourceForTweetID:tweetID]; // Re-call, which will be queued
-                        return;
+                // ログイン情報が切れていたら、次は読み直す（ほかのアカウントの情報には切り替えない）
+                if ((httpResponse.statusCode == 401 || httpResponse.statusCode == 403) && usingRealCookies) {
+                    cookieCache = nil;
                 }
 
                 if (httpResponse.statusCode != 200) {
