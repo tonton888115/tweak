@@ -2905,13 +2905,14 @@ static NSTimer *cookieRetryTimer = nil;
             return;
         }
 
-        // 本人のログイン情報が無ければ、問い合わせずに「投稿元なし」にする（ほかのアカウントの情報は使わない）
+        // 本人のログイン情報が無ければ、問い合わせない（ほかのアカウントの情報は使わない）。
+        // 表示側が入れた空の記録も消して戻るので、ログインした後に表示されたときに、もう一度問い合わせる
         if ([cookieCache[@"ct0"] length] == 0) {
             [self loadCachedCookies];
         }
         if ([cookieCache[@"ct0"] length] == 0) {
             cookieCache = nil;
-            tweetSources[tweetID] = @"Source Unavailable";
+            [tweetSources removeObjectForKey:tweetID];
             return;
         }
 
